@@ -1,14 +1,22 @@
-export type Msg = { id: string; role: "user" | "assistant"; content: string; time: number; partial?: boolean };
+export type Msg = { id: string; role: "user" | "assistant"; content: string; time: number; partial?: boolean; memories?: string[] };
 export type Chat = { id: string; title: string; model: string };
 
-export async function api(path: string, password: string, init: RequestInit = {}) {
-  const res = await fetch(path, { ...init, headers: { "Content-Type": "application/json", Authorization: `Bearer ${password}` } });
-  if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail ?? `Request failed (${res.status})`);
+export type User = { id: number; display_name: string; role: string; assistant_name: string | null; csrf: string; timezone: string; memory_auto: boolean; memory_recall: boolean };
+let csrf = "";
+export const setCsrf = (t: string) => { csrf = t; };
+
+export async function api(path: string, init: RequestInit = {}) {
+  const res = await fetch(path, { ...init, headers: { "Content-Type": "application/json", "X-Requested-With": "jarvis", "X-CSRF-Token": csrf } });
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => null))?.detail;
+    const message = Array.isArray(detail) ? detail.map(d => `${d.loc.at(-1)}: ${d.msg}`).join("; ") : detail;
+    throw Object.assign(new Error(message ?? `Request failed (${res.status})`), { status: res.status });
+  }
   return res;
 }
 
-export async function streamChat(password: string, model: string, body: { conversation_id: string; content?: string; regenerate?: boolean }, signal: AbortSignal, onText: (t: string) => void) {
-  const res = await api("/api/chat", password, {
+export async function streamChat(model: string, body: { conversation_id: string; content?: string; regenerate?: boolean }, signal: AbortSignal, onText: (t: string) => void, onMemory: (m: string[]) => void) {
+  const res = await api("/api/chat", {
     method: "POST", signal,
     body: JSON.stringify({ model, ...body }),
   });
@@ -24,7 +32,8 @@ export async function streamChat(password: string, model: string, body: { conver
       const data = JSON.parse(e.slice(6));
       if (data.error) throw new Error(data.error);
       if (data.done) return;
-      onText(data.text);
+      if (data.memories) onMemory(data.memories);
+      else onText(data.text);
     }
   }
   throw new Error("The reply was cut off.");
