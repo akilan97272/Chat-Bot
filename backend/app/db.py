@@ -87,9 +87,11 @@ class Message(Base):
     role: Mapped[str] = mapped_column(String(10))
     content: Mapped[str] = mapped_column(Text, default="")
     partial: Mapped[bool] = mapped_column(default=False)
+    sources: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[float] = mapped_column(default=now)
 
 ADDED = {
+    "messages": {"sources": "TEXT"},
     "conversations": {"user_id": "INTEGER REFERENCES users(id) ON DELETE CASCADE"},
     "users": {"active": "BOOLEAN NOT NULL DEFAULT 1", "timezone": "VARCHAR(64) NOT NULL DEFAULT 'Asia/Kolkata'",
               "memory_auto": "BOOLEAN NOT NULL DEFAULT 1", "memory_recall": "BOOLEAN NOT NULL DEFAULT 1"},
@@ -112,7 +114,7 @@ def migrate():
         if not todo and not ("users" in tables and "memories" not in tables):
             return
         (PATH.parent / "backups").mkdir(exist_ok=True)
-        dst = sqlite3.connect(PATH.parent / "backups" / f"{PATH.stem}.pre-3.3.1-{int(now())}.db")
+        dst = sqlite3.connect(PATH.parent / "backups" / f"{PATH.stem}.pre-3.4-{int(now())}.db")
         src.backup(dst)
         ok = dst.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         dst.close()

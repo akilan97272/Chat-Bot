@@ -1,3 +1,4 @@
+import json
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -35,7 +36,7 @@ def get(cid: str, user=Depends(current)):
     with Session() as db:
         c = find(db, cid, user)
         return {**summary(c), "messages": [
-            {"id": m.id, "role": m.role, "content": m.content, "partial": m.partial, "time": m.created_at * 1000}
+            {"id": m.id, "role": m.role, "content": m.content, "partial": m.partial, "sources": json.loads(m.sources or "null"), "time": m.created_at * 1000}
             for m in c.messages if m.content]}
 
 @router.patch("/{cid}")

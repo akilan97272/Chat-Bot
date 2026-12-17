@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { api, User } from "./api";
 import { Form } from "./account";
 
@@ -27,33 +27,30 @@ export function Sessions() {
   const [error, setError] = useState("");
   const load = () => api("/api/auth/sessions").then(r => r.json()).then(setList).catch(e => setError(e.message));
   const revoke = (id: string) => api(`/api/auth/sessions/${id}`, { method: "DELETE" }).then(load).catch(e => setError(e.message));
+  useEffect(() => { load(); }, []);
   return (
-    <details onToggle={e => e.currentTarget.open && load()}>
-      <summary className="cursor-pointer text-cyan-300">Sessions</summary>
+    <div className="space-y-2">
       {list.map(s => <p key={s.id} className="break-words py-1 text-xs">{s.agent || "Unknown device"}, {s.ip}, {s.created_at ? new Date(s.created_at * 1000).toLocaleString() : "before 3.2"}{" "}
         {s.current ? <b>This device</b> : <button className={btn} onClick={() => revoke(s.id)}>Revoke</button>}</p>)}
       <button className={btn} onClick={() => revoke("others")}>Revoke all other sessions</button>
       {error && <p role="alert" className="text-rose-300">{error}</p>}
-    </details>
+    </div>
   );
 }
 
 type Account = { id: number; username: string; email: string; role: string; active: boolean; created_at: number };
 export function Admin({ me }: { me: number }) {
-  const [open, setOpen] = useState(false);
   const [list, setList] = useState<Account[]>([]);
   const [q, setQ] = useState("");
   const [error, setError] = useState("");
   const load = () => api(`/api/admin/users?q=${encodeURIComponent(q)}`).then(r => r.json()).then(setList).catch(e => setError(e.message));
-  useEffect(() => { if (open) load(); }, [open, q]);
+  useEffect(() => { load(); }, [q]);
   const act = (path: string, method: string, body?: object) => {
     setError("");
     api(`/api/admin/users/${path}`, { method, body: body && JSON.stringify(body) }).then(load).catch(e => setError(e.message));
   };
-  if (!open) return <button className={btn} onClick={() => setOpen(true)}>Manage users</button>;
   return (
-    <div role="dialog" aria-label="User management" className="fixed inset-0 z-10 space-y-3 overflow-y-auto bg-slate-950 p-4">
-      <button className={btn} onClick={() => setOpen(false)}>Close</button>
+    <div className="space-y-3">
       <input aria-label="Search users" placeholder="Search users" value={q} onChange={e => setQ(e.target.value)} className="block w-full max-w-sm rounded border border-cyan-500/30 bg-transparent p-2" />
       {error && <p role="alert" className="text-rose-300">{error}</p>}
       <div className="overflow-x-auto">
@@ -86,7 +83,6 @@ type Memory = { id: number; content: string; category: string; importance: numbe
 const kinds = ["profile", "episodic", "knowledge"];
 const date = (s: number) => new Date(s * 1000).toLocaleDateString();
 export function Memories({ user, set }: { user: User; set: (v: object) => Promise<void> }) {
-  const [open, setOpen] = useState(false);
   const [list, setList] = useState<Memory[]>([]);
   const [q, setQ] = useState("");
   const [kind, setKind] = useState("");
@@ -94,18 +90,16 @@ export function Memories({ user, set }: { user: User; set: (v: object) => Promis
   const [doomed, setDoomed] = useState(0);
   const [error, setError] = useState("");
   const load = () => api(`/api/memories?q=${encodeURIComponent(q)}&category=${kind}`).then(r => r.json()).then(setList).catch(e => setError(e.message));
-  useEffect(() => { if (open) load(); }, [open, q, kind]);
+  useEffect(() => { load(); }, [q, kind]);
   const act = async (path: string, method: string, body?: object) => {
     try { setError(""); await api(`/api/memories${path}`, { method, body: body && JSON.stringify(body) }); setDraft({ content: "", category: "profile" }); load(); }
     catch (e) { setError((e as Error).message); }
   };
   const field = "rounded border border-cyan-500/30 bg-slate-950 p-2";
   const options = kinds.map(k => <option key={k}>{k}</option>);
-  if (!open) return <button className={btn} onClick={() => setOpen(true)}>Memory</button>;
   return (
-    <div role="dialog" aria-label="Memory" className="fixed inset-0 z-10 overflow-y-auto bg-slate-950 p-4">
-      <div className="mx-auto max-w-2xl space-y-3">
-        <button className={btn} onClick={() => setOpen(false)}>Close</button>
+    <div>
+      <div className="space-y-3">
         {([["memory_auto", "Extract memories automatically"], ["memory_recall", "Use memories in replies"]] as const).map(([k, label]) =>
           <label key={k} className="block text-sm"><input type="checkbox" checked={user[k]} onChange={e => set({ [k]: e.target.checked }).catch(x => setError(x.message))} /> {label}</label>)}
         <button className={btn} onClick={() => act("/reindex", "POST")}>Re-index</button>
@@ -129,6 +123,32 @@ export function Memories({ user, set }: { user: User; set: (v: object) => Promis
             <button className={`${btn} text-rose-300`} onClick={() => doomed === m.id ? act(`/${m.id}`, "DELETE") : setDoomed(m.id)}>{doomed === m.id ? "Confirm delete" : "Delete"}</button>
           </article>))}
       </div>
+    </div>
+  );
+}
+
+type Search = { id: number; query: string; provider: string; at: number; results: { url: string }[] };
+export function WebHistory() {
+  const [info, setInfo] = useState<{ enabled: boolean; providers: string[]; results: number; timeout: number; research_pages: number }>();
+  const [list, setList] = useState<Search[]>([]);
+  const [error, setError] = useState("");
+  const load = () => api("/api/web/history").then(r => r.json()).then(setList).catch(e => setError(e.message));
+  useEffect(() => { load(); api("/api/web/status").then(r => r.json()).then(setInfo).catch(e => setError(e.message)); }, []);
+  return (
+    <div className="space-y-2 text-sm">
+      <h2 className="text-cyan-300">Server settings (set by the administrator)</h2>
+      {info && <dl className="grid grid-cols-2 gap-1">
+        {[["Web access", info.enabled ? "On" : "Off"], ["Providers", info.providers.join(", ")], ["Results per search", info.results], ["Timeout", `${info.timeout}s`], ["Research page limit", info.research_pages]].map(([k, v]) =>
+          <Fragment key={k}><dt className="text-slate-400">{k}</dt><dd>{v}</dd></Fragment>)}
+      </dl>}
+      <h2 className="text-cyan-300">Your controls</h2>
+      <p>{info?.enabled ? "Use the Web search and Research buttons above the message box. Web search searches for every message while it is on. Research runs several searches. They stay on until you turn them off or reload. Links you send are read even with both off." : "Web search and Research are unavailable while web access is off."}</p>
+      <h2 className="text-cyan-300">Your search history</h2>
+      {!list.length && <p className="text-slate-400">No searches yet.</p>}
+      {list.map(s => <div key={s.id} className="flex items-start justify-between gap-2 border-t border-cyan-500/20 py-1">
+        <p className="break-words">{s.query}<br /><span className="text-xs text-slate-400">{s.provider}, {new Date(s.at * 1000).toLocaleString()}, {s.results.length} results</span></p>
+        <button className={btn} onClick={() => api(`/api/web/history/${s.id}`, { method: "DELETE" }).then(load).catch(e => setError(e.message))}>Delete</button></div>)}
+      {error && <p role="alert" className="text-rose-300">{error}</p>}
     </div>
   );
 }

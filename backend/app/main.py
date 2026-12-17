@@ -12,7 +12,7 @@ from sqlalchemy import delete, text
 from sqlalchemy.exc import IntegrityError
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-from . import admin, auth, conversations, graph, memory
+from . import admin, auth, conversations, graph, memory, web
 from .auth import current
 from .db import Conversation, Message, Session, UserSession, now
 
@@ -30,6 +30,8 @@ class ChatRequest(BaseModel):
     conversation_id: str = Field(max_length=32)
     model: str = Field(min_length=1, max_length=200)
     content: str = Field("", max_length=20000)
+    web: bool = False
+    research: bool = False
     regenerate: bool = False  # answer the last user message again
 
 def trim(messages, name, context):
@@ -47,6 +49,7 @@ app.include_router(auth.router)
 app.include_router(admin.router)
 app.include_router(memory.router)
 app.include_router(graph.router)
+app.include_router(web.router)
 
 if log_dir := os.getenv("LOG_DIR"):
     Path(log_dir).mkdir(parents=True, exist_ok=True)
@@ -135,13 +138,14 @@ def prepare(req, user):
             db.flush()
         return [{"role": r.role, "content": r.content} for r in rows], old.id
 
-def save(reply_id, content, partial):
+def save(reply_id, content, partial, sources=None):
     with Session.begin() as db:
         row = db.get(Message, reply_id)
         if not row:  # conversation was deleted mid-reply
             return
         if content:
             row.content, row.partial = content, partial
+            row.sources = json.dumps(sources) if sources else None
         elif not row.content:
             db.delete(row)
 
@@ -166,9 +170,28 @@ async def chat(req: ChatRequest, user=Depends(current)):
             yield sse({"text": fixed})
             yield sse({"done": True})
             return
-        if used:
-            yield sse({"memories": used})
-        body = {"model": req.model, "messages": trim(history, user.assistant_name or "JARVIS", context), "stream": True,
+        messages, extra, memories = history, context, used
+        if web.ENABLED:
+            said = [h["content"] for h in history if h["role"] == "user"]
+            urls, query = web.needed(said[-1], said[:-1], req.web or req.research)
+            if urls or query:
+                yield sse({"status": "Searching the web…" if query else "Reading the page…"})
+                try:
+                    sources, evidence, notice = await web.gather(user, query, urls, req.research, req.model)
+                except HTTPException as e:
+                    sources, evidence, notice = [], "", e.detail
+                if notice:
+                    yield sse({"notice": notice})
+                if sources:
+                    yield sse({"sources": sources})
+                    # Memories are left out so a hostile page cannot ask for them.
+                    memories, extra = [], web.RULES
+                    messages = web.wrap(history, evidence)
+                else:
+                    extra += "\nA web lookup was attempted and failed. Say so; do not present anything as freshly checked."
+        if memories:
+            yield sse({"memories": memories})
+        body = {"model": req.model, "messages": trim(messages, user.assistant_name or "JARVIS", extra), "stream": True,
                 "think": False, "options": {"num_ctx": NUM_CTX}}
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(300, connect=5)) as c:
@@ -190,20 +213,21 @@ async def chat(req: ChatRequest, user=Depends(current)):
         except httpx.HTTPError as e:
             yield sse({"error": f"Lost connection to Ollama ({type(e).__name__})."})
     async def stream():
-        parts, complete = [], False
+        parts, complete, sources = [], False, None
         try:
             async for event in generate():
                 data = json.loads(event[6:])
                 parts.append(data.get("text", ""))
+                sources = data.get("sources", sources)
                 if data.get("done"):
                     complete = True
-                    save(reply_id, "".join(parts), False)  # saved before the client hears "done"
+                    save(reply_id, "".join(parts), False, sources)  # saved before the client hears "done"
                     if not fixed and not req.regenerate:
                         memory.worker.submit(memory.extract, user.id, req.model, req.conversation_id)
                 yield event
         finally:  # also runs on stop, disconnect or error
             if not complete:
-                save(reply_id, "".join(parts), True)
+                save(reply_id, "".join(parts), True, sources)
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 

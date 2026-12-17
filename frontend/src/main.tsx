@@ -61,6 +61,11 @@ function App({ user, account }: { user: User; account: React.ReactNode }) {
   const [active, setActive] = useState("");
   const [editing, setEditing] = useState<{ id: string; title: string } | null>(null);
   const [doomed, setDoomed] = useState("");
+  const [webOn, setWebOn] = useState(false);
+  const [research, setResearch] = useState(false);
+  const [canWeb, setCanWeb] = useState(false);
+  const [progress, setProgress] = useState("");
+  useEffect(() => { load<{ enabled: boolean }>("/api/web/status").then(s => setCanWeb(s.enabled)).catch(() => {}); }, []);
   const view = useRef(0); // bumps on every switch, so late responses are ignored
   const busy = status === "thinking" || status === "responding";
 
@@ -107,7 +112,7 @@ function App({ user, account }: { user: User; account: React.ReactNode }) {
       ? (messages.at(-1)?.role === "assistant" ? messages.slice(0, -1) : messages)
       : [...messages, { id: uid(), role: "user", content, time: Date.now() }];
     const reply: Msg = { id: uid(), role: "assistant", content: "", time: Date.now() };
-    setMessages([...history, reply]); setStatus("thinking"); setError("");
+    setMessages([...history, reply]); setStatus("thinking"); setError(""); setProgress("");
     let id = active;
     try {
       if (!id) {
@@ -115,11 +120,17 @@ function App({ user, account }: { user: User; account: React.ReactNode }) {
         if (!current()) return;
         setActive(id); localStorage.setItem("chat", id);
       }
-      await streamChat(model, { conversation_id: id, content, regenerate: content === undefined }, controller.signal, text => {
+      await streamChat(model, { conversation_id: id, content, regenerate: content === undefined, web: webOn, research }, controller.signal, text => {
         if (!current()) return;
         reply.content += text; setStatus("responding"); setMessages([...history, { ...reply }]);
         if (reply.content === text) refresh(); // title appears as soon as the reply starts
-      }, used => { reply.memories = used; });
+      }, meta => {
+        if (!current()) return;
+        if (meta.memories) reply.memories = meta.memories;
+        if (meta.sources) reply.sources = meta.sources;
+        if (meta.status) setProgress(meta.status);
+        if (meta.notice) setError(meta.notice);
+      });
     } catch (e) {
       if (current()) {
         if (!controller.signal.aborted) setError((e as Error).message);
@@ -194,8 +205,11 @@ function App({ user, account }: { user: User; account: React.ReactNode }) {
             {messages.map((m, i) => (
               <article key={m.id} className={m.role === "user" ? "ml-auto w-fit max-w-[85%] rounded-xl bg-blue-600/30 p-3" : `${panel} p-3`}>
                 {m.role === "user" ? <p className="whitespace-pre-wrap">{m.content}</p>
-                  : <div className="md">{m.content ? <Markdown remarkPlugins={[gfm]} rehypePlugins={[highlight]}>{m.content}</Markdown> : <p className="animate-pulse text-cyan-300">Thinking…</p>}</div>}
+                  : <div className="md">{m.content ? <Markdown disallowedElements={["img"]} remarkPlugins={[gfm]} rehypePlugins={[highlight]}>{m.content}</Markdown> : <p className="animate-pulse text-cyan-300">{progress || "Thinking…"}</p>}</div>}
                 {m.memories && <details className="mt-2 text-xs text-cyan-300"><summary>Used {m.memories.length} {m.memories.length === 1 ? "memory" : "memories"}</summary>{m.memories.map(x => <p key={x}>{x}</p>)}</details>}
+                {m.sources && <div className="mt-2 text-xs"><p className="text-cyan-300">Used online sources</p>
+                  {m.sources.map(s => <details key={s.n} className="break-words"><summary>[{s.n}] {s.title}{s.published && `, ${s.published}`}{s.partial && " (search snippet only)"}</summary>
+                    <p className="text-slate-400">{s.preview}</p><a href={s.url} target="_blank" rel="noreferrer noopener" className="underline">{s.url}</a></details>)}</div>}
                 <footer className="mt-2 flex gap-3 text-xs text-slate-400">
                   <time>{new Date(m.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>
                   {m.partial && !busy && <span>Stopped early</span>}
@@ -209,6 +223,10 @@ function App({ user, account }: { user: User; account: React.ReactNode }) {
         </div>
         <div className="mx-auto w-full max-w-3xl p-3">
           {error && <p role="alert" className="mb-2 text-sm text-rose-300">{error}</p>}
+          {canWeb && <div className="mb-2 flex flex-wrap gap-2 text-sm">
+            {([["Web search", webOn, setWebOn], ["Research", research, setResearch]] as const).map(([label, on, set]) =>
+              <button key={label} aria-pressed={on} onClick={() => set(!on)} className={`rounded-full border px-3 py-1 ${on ? "border-cyan-300 bg-cyan-400/20" : "border-cyan-500/25 text-slate-400"}`}>{label}</button>)}
+          </div>}
           <div className={`${panel} flex items-end gap-2 p-2`}>
             <textarea rows={2} value={input} maxLength={20000} aria-label="Message" placeholder={`Message ${name}`} onChange={e => setInput(e.target.value)}
               onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}

@@ -1,4 +1,6 @@
-export type Msg = { id: string; role: "user" | "assistant"; content: string; time: number; partial?: boolean; memories?: string[] };
+export type Msg = { id: string; role: "user" | "assistant"; content: string; time: number; partial?: boolean; memories?: string[]; sources?: Source[] };
+export type Source = { n: number; title: string; url: string; published: string; preview: string; partial: boolean };
+export type Meta = { memories?: string[]; sources?: Source[]; status?: string; notice?: string };
 export type Chat = { id: string; title: string; model: string };
 
 export type User = { id: number; display_name: string; role: string; assistant_name: string | null; csrf: string; timezone: string; memory_auto: boolean; memory_recall: boolean };
@@ -15,7 +17,7 @@ export async function api(path: string, init: RequestInit = {}) {
   return res;
 }
 
-export async function streamChat(model: string, body: { conversation_id: string; content?: string; regenerate?: boolean }, signal: AbortSignal, onText: (t: string) => void, onMemory: (m: string[]) => void) {
+export async function streamChat(model: string, body: { conversation_id: string; content?: string; regenerate?: boolean; web?: boolean; research?: boolean }, signal: AbortSignal, onText: (t: string) => void, onMeta: (m: Meta) => void) {
   const res = await api("/api/chat", {
     method: "POST", signal,
     body: JSON.stringify({ model, ...body }),
@@ -32,7 +34,7 @@ export async function streamChat(model: string, body: { conversation_id: string;
       const data = JSON.parse(e.slice(6));
       if (data.error) throw new Error(data.error);
       if (data.done) return;
-      if (data.memories) onMemory(data.memories);
+      if (data.text === undefined) onMeta(data);
       else onText(data.text);
     }
   }

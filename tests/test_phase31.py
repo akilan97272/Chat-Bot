@@ -79,7 +79,7 @@ try:
     c, r = signup("admin", setup_code="t")
     check("first account is admin, cookie is HttpOnly", r.json()["role"] == "admin" and "HttpOnly" in r.headers["set-cookie"])
     check("Phase 2 data migrated to admin", c.get("/api/conversations/old").json()["messages"][0]["content"] == "keep me")
-    check("backup written", len(list(db.parent.glob("backups/*.pre-3.3.1-*.db"))) == 1)
+    check("backup written", len(list(db.parent.glob("backups/*.pre-3.4-*.db"))) == 1)
     other, r = signup("bob")
     check("later accounts are normal users", r.json()["role"] == "user")
     check("duplicate rejected", signup("bob")[1].status_code == 409)
